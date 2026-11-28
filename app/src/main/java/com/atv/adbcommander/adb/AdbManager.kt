@@ -428,7 +428,16 @@ class AdbManager(private val context: Context) {
             managerScope.launch(Dispatchers.IO) {
                 try {
                     val tel = fetchOverviewTelemetry()
-                    val modelName = if (tel.model.isNotEmpty()) "${tel.brand} ${tel.model}".trim().replaceFirstChar { it.uppercase() } else "Android TV"
+                    val brandClean = tel.brand.trim().replaceFirstChar { it.uppercase() }
+                    val modelClean = tel.model.trim()
+                    val modelName = when {
+                        modelClean.isNotEmpty() && brandClean.isNotEmpty() -> {
+                            if (modelClean.startsWith(brandClean, ignoreCase = true)) modelClean
+                            else "$brandClean $modelClean"
+                        }
+                        modelClean.isNotEmpty() -> modelClean
+                        else -> "Android TV"
+                    }
                     val existingSaved = getSavedDevices().find { it.ip == resolvedHost }
                     val associatedIpv6 = if (resolvedHost.contains(":")) resolvedHost else (existingSaved?.ipv6 ?: "")
                     saveDevice(
@@ -3375,12 +3384,14 @@ class AdbManager(private val context: Context) {
         for (item in raw.split(";;;")) {
             val parts = item.split("|||")
             if (parts.size >= 4) {
+                val rawName = parts[2].replace(Regex("^([A-Za-z]+)\\s+\\1\\b", RegexOption.IGNORE_CASE), "$1")
+                val rawModel = parts[3].replace(Regex("^([A-Za-z]+)\\s+\\1\\b", RegexOption.IGNORE_CASE), "$1")
                 list.add(
                     SavedTvDevice(
                         ip = parts[0],
                         port = parts[1].toIntOrNull() ?: 5555,
-                        name = parts[2],
-                        model = parts[3],
+                        name = rawName,
+                        model = rawModel,
                         lastConnected = parts.getOrNull(4)?.toLongOrNull() ?: System.currentTimeMillis(),
                         ipv6 = parts.getOrNull(5) ?: ""
                     )

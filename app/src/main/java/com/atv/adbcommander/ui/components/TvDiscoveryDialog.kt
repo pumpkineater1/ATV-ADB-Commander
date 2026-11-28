@@ -2,6 +2,10 @@ package com.atv.adbcommander.ui.components
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,16 +29,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.atv.adbcommander.adb.AdbManager
 import com.atv.adbcommander.discovery.TvDiscoveryScanner
+import com.atv.adbcommander.model.ConnectionState
 import com.atv.adbcommander.model.DiscoveredDevice
-import com.atv.adbcommander.model.SavedTvDevice
 import com.atv.adbcommander.ui.theme.*
 import com.atv.adbcommander.util.NetworkUtils
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TvDiscoveryDialog(
     onDeviceSelected: (String, Int) -> Unit,
@@ -45,10 +51,15 @@ fun TvDiscoveryDialog(
     val clipboardManager = LocalClipboardManager.current
     val scanner = remember { TvDiscoveryScanner(context) }
     val coroutineScope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val discoveredDevices = remember { mutableStateListOf<DiscoveredDevice>() }
     val savedDevices by (adbManager?.savedDevices?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val connectionState by (adbManager?.connectionState?.collectAsState() ?: remember { mutableStateOf<ConnectionState>(ConnectionState.Disconnected) })
+    val activeConn = connectionState as? ConnectionState.Connected
+
     var isScanning by remember { mutableStateOf(true) }
+    var showManualEntry by remember { mutableStateOf(false) }
 
     // Direct Manual IP Connection Input (Supports IPv4 and IPv6)
     var manualIpInput by remember { mutableStateOf("") }
@@ -90,213 +101,137 @@ fun TvDiscoveryDialog(
         onDismiss()
     }
 
-    AlertDialog(
+    // Deduplicate saved devices that were already discovered on the network
+    val discoveredIpSet = discoveredDevices.map { it.ip }.toSet()
+    val offlineSavedDevices = savedDevices.filter { it.ip !in discoveredIpSet && (it.ipv6.isBlank() || it.ipv6 !in discoveredIpSet) }
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = {
+        sheetState = sheetState,
+        containerColor = TellySurfaceContainer,
+        contentColor = TellyOnSurface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(color = TellyOutline)
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp)
+        ) {
+            // ==========================================
+            // 1. Clean Header Row
+            // ==========================================
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(42.dp)
                             .clip(CircleShape)
-                            .background(CyberCyan.copy(alpha = 0.2f)),
+                            .background(TellySurfaceContainerHigh),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.WifiFind,
                             contentDescription = "Scan",
-                            tint = CyberCyan,
-                            modifier = Modifier.size(20.dp)
+                            tint = TellyTealPrimary,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            "CONNECT TO ANDROID TV",
+                            text = "Connect to TV",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            letterSpacing = 1.sp,
-                            color = TextPrimary
+                            fontSize = 18.sp,
+                            color = TellyOnSurface
                         )
                         Text(
-                            "IPv4 & IPv6 RADAR • AUTO & MANUAL",
-                            fontSize = 9.sp,
-                            color = TextMuted,
-                            letterSpacing = 0.8.sp
+                            text = if (isScanning) "Scanning Wi-Fi (IPv4 & IPv6)..." else "Tap any TV to connect or switch",
+                            fontSize = 12.sp,
+                            color = if (isScanning) TellyTealGlow else TellyOnSurfaceVariant
                         )
                     }
                 }
 
-                if (isScanning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = CyberCyan
-                    )
-                } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     IconButton(
-                        onClick = { startScan() },
+                        onClick = { if (!isScanning) startScan() },
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(DarkSurfaceVariant)
+                            .background(TellySurfaceContainerHigh)
+                    ) {
+                        if (isScanning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = TellyTealPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Rescan",
+                                tint = TellyOnSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(TellySurfaceContainerHigh)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Rescan",
-                            tint = CyberCyan,
-                            modifier = Modifier.size(17.dp)
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = TellyOnSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
-        },
-        text = {
+
+            if (isScanning) {
+                Spacer(Modifier.height(12.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = TellyTealPrimary,
+                    trackColor = TellySurfaceContainerHigh
+                )
+            } else {
+                Spacer(Modifier.height(14.dp))
+            }
+
+            // ==========================================
+            // 2. Scrollable TV List & Manual IP Section
+            // ==========================================
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 460.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Section 1: Manual IPv4 / IPv6 Connection Card
-                item {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = DarkSurfaceVariant,
-                        border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.4f))
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Dns,
-                                        contentDescription = null,
-                                        tint = CyberCyan,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        "Direct IP / Host Connect",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = TextPrimary
-                                    )
-                                }
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Surface(
-                                        shape = RoundedCornerShape(4.dp),
-                                        color = PrimaryBlue.copy(alpha = 0.2f),
-                                        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.4f))
-                                    ) {
-                                        Text("IPv4", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(4.dp),
-                                        color = CyberCyan.copy(alpha = 0.2f),
-                                        border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.4f))
-                                    ) {
-                                        Text("IPv6", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = CyberCyan, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(10.dp))
-
-                            // IP Address Input with Paste button
-                            OutlinedTextField(
-                                value = manualIpInput,
-                                onValueChange = { manualIpInput = it },
-                                placeholder = {
-                                    Text("192.168.1.37 or 2401:... or fe80::...", fontSize = 11.sp, color = TextMuted)
-                                },
-                                singleLine = true,
-                                trailingIcon = {
-                                    IconButton(
-                                        onClick = {
-                                            val clip = clipboardManager.getText()?.text?.trim()
-                                            if (!clip.isNullOrEmpty()) {
-                                                manualIpInput = clip
-                                                Toast.makeText(context, "Pasted from clipboard", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(Icons.Default.ContentPaste, contentDescription = "Paste", tint = CyberCyan, modifier = Modifier.size(16.dp))
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = CyberCyan,
-                                    unfocusedBorderColor = BorderSubtle,
-                                    focusedContainerColor = DarkSurface,
-                                    unfocusedContainerColor = DarkSurface,
-                                    focusedTextColor = TextPrimary,
-                                    unfocusedTextColor = TextPrimary
-                                ),
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Ascii,
-                                    imeAction = ImeAction.Next
-                                )
-                            )
-
-                            Spacer(Modifier.height(8.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedTextField(
-                                    value = manualPortInput,
-                                    onValueChange = { manualPortInput = it },
-                                    label = { Text("Port", fontSize = 10.sp) },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(0.35f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = CyberCyan,
-                                        unfocusedBorderColor = BorderSubtle,
-                                        focusedContainerColor = DarkSurface,
-                                        unfocusedContainerColor = DarkSurface,
-                                        focusedTextColor = TextPrimary,
-                                        unfocusedTextColor = TextPrimary
-                                    ),
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Number,
-                                        imeAction = ImeAction.Done
-                                    ),
-                                    keyboardActions = KeyboardActions(onDone = { submitManualConnection() })
-                                )
-
-                                Button(
-                                    onClick = { submitManualConnection() },
-                                    modifier = Modifier
-                                        .weight(0.65f)
-                                        .height(52.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                                ) {
-                                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Connect", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Section 2: Discovered Radar Targets
+                // Section A: Discovered TVs on Network
                 item {
                     Row(
                         modifier = Modifier
@@ -306,251 +241,277 @@ fun TvDiscoveryDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "Discovered TV Targets (${discoveredDevices.size})",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextSecondary
+                            text = "Nearby TVs (${discoveredDevices.size})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TellyOnSurfaceVariant
                         )
-                        if (isScanning) {
-                            Text("Scanning IPv4 + IPv6...", fontSize = 10.sp, color = CyberCyan)
-                        }
                     }
                 }
 
                 if (discoveredDevices.isEmpty() && isScanning) {
                     item {
                         Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(80.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            color = DarkSurfaceVariant,
-                            border = BorderStroke(1.dp, BorderSubtle)
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = TellySurfaceContainerLow,
+                            border = BorderStroke(1.dp, TellyOutlineSubtle)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CircularProgressIndicator(color = CyberCyan, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(12.dp))
-                                    Text("Radar probing IPv6 neighbors & IPv4 subnet...", fontSize = 11.sp, color = TextMuted)
-                                }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    color = TellyTealPrimary,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = "Probing local network for ADB-enabled TVs...",
+                                    fontSize = 12.5.sp,
+                                    color = TellyOnSurfaceVariant
+                                )
                             }
                         }
                     }
                 } else if (discoveredDevices.isEmpty() && !isScanning) {
                     item {
                         Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            color = DarkSurfaceVariant,
-                            border = BorderStroke(1.dp, BorderSubtle)
-                        ) {
-                            Text(
-                                "No targets responded on port 5555. Use the Direct IP field above to connect directly.",
-                                fontSize = 11.sp,
-                                color = TextMuted,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
-                } else {
-                    items(discoveredDevices) { device ->
-                        val isIpv6 = device.isIpv6
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onDeviceSelected(device.ip, device.port)
-                                    onDismiss()
-                                },
-                            shape = RoundedCornerShape(14.dp),
-                            color = DarkSurfaceVariant,
-                            border = BorderStroke(1.dp, if (isIpv6) CyberCyan.copy(alpha = 0.5f) else BorderSubtle)
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = TellySurfaceContainerLow,
+                            border = BorderStroke(1.dp, TellyOutlineSubtle)
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isIpv6) CyberCyan.copy(alpha = 0.2f) else PrimaryBlue.copy(alpha = 0.2f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Tv,
-                                            contentDescription = "TV",
-                                            tint = if (isIpv6) CyberCyan else PrimaryBlue,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-
-                                    Spacer(modifier = Modifier.width(10.dp))
-
-                                    Column {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = device.name,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = TextPrimary,
-                                                maxLines = 1,
-                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = if (isIpv6) CyberCyan.copy(alpha = 0.2f) else PrimaryBlue.copy(alpha = 0.2f)
-                                            ) {
-                                                Text(
-                                                    if (isIpv6) "IPv6" else "IPv4",
-                                                    fontSize = 8.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isIpv6) CyberCyan else PrimaryBlue,
-                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                                )
-                                            }
-                                        }
-
-                                        Text(
-                                            text = device.formattedAddress,
-                                            fontSize = 10.5.sp,
-                                            color = TextSecondary,
-                                            maxLines = 1,
-                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                Button(
-                                    onClick = {
-                                        onDeviceSelected(device.ip, device.port)
-                                        onDismiss()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = if (isIpv6) Color(0xFF00B0FF) else PrimaryBlue),
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text("Connect", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.WifiOff,
+                                    contentDescription = null,
+                                    tint = TellyOnSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "No TVs found on port 5555. Ensure ADB Debugging is enabled or enter IP manually below.",
+                                    fontSize = 12.sp,
+                                    color = TellyOnSurfaceVariant,
+                                    lineHeight = 16.sp
+                                )
                             }
                         }
                     }
+                } else {
+                    items(discoveredDevices, key = { it.ip }) { device ->
+                        val matchedSaved = savedDevices.find { it.ip == device.ip || it.ipv6 == device.ip }
+                        val displayName = matchedSaved?.name?.takeIf { it.isNotBlank() } ?: device.name
+                        val isActive = activeConn != null && (activeConn.host == device.ip || activeConn.host == matchedSaved?.ipv6)
+                        val isIpv6 = device.isIpv6
+
+                        TvTargetCard(
+                            name = displayName,
+                            address = device.formattedAddress,
+                            isIpv6 = isIpv6,
+                            isActive = isActive,
+                            isSaved = matchedSaved != null,
+                            onConnect = {
+                                if (!isActive) {
+                                    onDeviceSelected(device.ip, device.port)
+                                }
+                                onDismiss()
+                            },
+                            onRemove = null
+                        )
+                    }
                 }
 
-                // Section 3: Saved & Recent Devices
-                if (savedDevices.isNotEmpty()) {
+                // Section B: Saved TVs (Offline / Not in Discovered)
+                if (offlineSavedDevices.isNotEmpty()) {
                     item {
                         Text(
-                            "Recent & Saved Devices",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextSecondary,
+                            text = "Saved TVs",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TellyOnSurfaceVariant,
                             modifier = Modifier.padding(top = 6.dp)
                         )
                     }
 
-                    items(savedDevices) { device ->
-                        val isIpv6 = device.isIpv6
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
+                    items(offlineSavedDevices, key = { "saved_${it.ip}" }) { device ->
+                        val isActive = activeConn != null && (activeConn.host == device.ip || (device.ipv6.isNotBlank() && activeConn.host == device.ipv6))
+
+                        TvTargetCard(
+                            name = device.name.ifBlank { device.model.ifBlank { "Android TV" } },
+                            address = device.formattedAddress,
+                            isIpv6 = device.isIpv6,
+                            isActive = isActive,
+                            isSaved = true,
+                            onConnect = {
+                                if (!isActive) {
                                     onDeviceSelected(device.ip, device.port)
-                                    onDismiss()
-                                },
-                            shape = RoundedCornerShape(14.dp),
-                            color = DarkCard,
-                            border = BorderStroke(1.dp, BorderSubtle)
-                        ) {
+                                }
+                                onDismiss()
+                            },
+                            onRemove = if (adbManager != null) {
+                                { adbManager.removeSavedDevice(device.ip) }
+                            } else null
+                        )
+                    }
+                }
+
+                // Section C: Collapsible Manual IP / Host Entry
+                item {
+                    Spacer(Modifier.height(4.dp))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = TellySurfaceContainerHigh,
+                        border = BorderStroke(1.dp, if (showManualEntry) TellyOutline else TellyOutlineSubtle)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .clickable { showManualEntry = !showManualEntry }
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        imageVector = Icons.Default.History,
+                                        imageVector = Icons.Default.Dns,
                                         contentDescription = null,
-                                        tint = TextMuted,
-                                        modifier = Modifier.size(16.dp)
+                                        tint = TellyOnSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(Modifier.width(8.dp))
-                                    Column {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = "Connect by IP or hostname",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TellyOnSurface
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (showManualEntry) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (showManualEntry) "Collapse" else "Expand",
+                                    tint = TellyOnSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = showManualEntry,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = manualIpInput,
+                                        onValueChange = { manualIpInput = it },
+                                        placeholder = {
                                             Text(
-                                                device.name,
+                                                "192.168.1.37 or fe80::...",
                                                 fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = TextPrimary
+                                                color = TextMuted
                                             )
-                                            Spacer(Modifier.width(6.dp))
-                                            Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = if (isIpv6) CyberCyan.copy(alpha = 0.2f) else DarkSurfaceVariant
+                                        },
+                                        singleLine = true,
+                                        trailingIcon = {
+                                            IconButton(
+                                                onClick = {
+                                                    val clip = clipboardManager.getText()?.text?.trim()
+                                                    if (!clip.isNullOrEmpty()) {
+                                                        manualIpInput = clip
+                                                        Toast.makeText(context, "Pasted", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
                                             ) {
-                                                Text(
-                                                    if (isIpv6) "IPv6" else "IPv4",
-                                                    fontSize = 8.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isIpv6) CyberCyan else TextSecondary,
-                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                Icon(
+                                                    imageVector = Icons.Default.ContentPaste,
+                                                    contentDescription = "Paste",
+                                                    tint = TellyOnSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
-                                        }
-                                        Text(
-                                            device.formattedAddress,
-                                            fontSize = 10.5.sp,
-                                            color = TextSecondary,
-                                            maxLines = 1,
-                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Button(
-                                        onClick = {
-                                            onDeviceSelected(device.ip, device.port)
-                                            onDismiss()
                                         },
-                                        colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text("Link", fontSize = 11.sp, color = TextPrimary)
-                                    }
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = TellyTealPrimary,
+                                            unfocusedBorderColor = TellyOutline,
+                                            focusedContainerColor = TellyDarkBackground,
+                                            unfocusedContainerColor = TellyDarkBackground,
+                                            focusedTextColor = TellyOnSurface,
+                                            unfocusedTextColor = TellyOnSurface
+                                        ),
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Ascii,
+                                            imeAction = ImeAction.Next
+                                        )
+                                    )
 
-                                    if (adbManager != null) {
-                                        IconButton(
-                                            onClick = {
-                                                adbManager.removeSavedDevice(device.ip)
-                                            },
-                                            modifier = Modifier.size(28.dp)
+                                    Spacer(Modifier.height(10.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedTextField(
+                                            value = manualPortInput,
+                                            onValueChange = { manualPortInput = it },
+                                            label = { Text("Port", fontSize = 11.sp) },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(0.36f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedBorderColor = TellyTealPrimary,
+                                                unfocusedBorderColor = TellyOutline,
+                                                focusedContainerColor = TellyDarkBackground,
+                                                unfocusedContainerColor = TellyDarkBackground,
+                                                focusedTextColor = TellyOnSurface,
+                                                unfocusedTextColor = TellyOnSurface
+                                            ),
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Number,
+                                                imeAction = ImeAction.Done
+                                            ),
+                                            keyboardActions = KeyboardActions(onDone = { submitManualConnection() })
+                                        )
+
+                                        Button(
+                                            onClick = { submitManualConnection() },
+                                            modifier = Modifier
+                                                .weight(0.64f)
+                                                .height(54.dp)
+                                                .padding(top = 4.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = TellyTealPrimary,
+                                                contentColor = Color(0xFF0A0C0E)
+                                            )
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = "Remove",
-                                                tint = TextMuted,
-                                                modifier = Modifier.size(14.dp)
+                                                imageVector = Icons.Default.Link,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Connect",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp
                                             )
                                         }
                                     }
@@ -560,13 +521,163 @@ fun TvDiscoveryDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = TextSecondary)
+        }
+    }
+}
+
+@Composable
+private fun TvTargetCard(
+    name: String,
+    address: String,
+    isIpv6: Boolean,
+    isActive: Boolean,
+    isSaved: Boolean,
+    onConnect: () -> Unit,
+    onRemove: (() -> Unit)?
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onConnect),
+        shape = RoundedCornerShape(16.dp),
+        color = if (isActive) TellyTealDark else TellySurfaceContainerHigh,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isActive) TellySuccess.copy(alpha = 0.55f) else TellyOutlineSubtle
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isActive) TellySuccessContainer
+                            else TellySurfaceContainerHighest
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tv,
+                        contentDescription = "TV",
+                        tint = if (isActive) TellySuccess else TellyOnSurface,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = name,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TellyOnSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = TellySurfaceContainerHighest
+                        ) {
+                            Text(
+                                text = if (isIpv6) "IPv6" else "IPv4",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TellyOnSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(2.dp))
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isActive) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(TellySuccess)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                        }
+                        Text(
+                            text = if (isActive) "Active • $address" else address,
+                            fontSize = 11.5.sp,
+                            color = if (isActive) TellySuccess else TellyOnSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
-        },
-        containerColor = DarkSurface,
-        titleContentColor = TextPrimary
-    )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (isActive) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = TellySuccessContainer
+                    ) {
+                        Text(
+                            text = "Connected",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TellySuccess,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onConnect,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = TellyTealPrimary,
+                            contentColor = Color(0xFF0A0C0E)
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text(
+                            text = if (isSaved) "Switch" else "Connect",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (onRemove != null && !isActive) {
+                    IconButton(
+                        onClick = onRemove,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Remove saved TV",
+                            tint = TextMuted,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

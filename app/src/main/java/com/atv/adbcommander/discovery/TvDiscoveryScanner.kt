@@ -10,7 +10,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.NetworkInterface
@@ -61,68 +63,67 @@ class TvDiscoveryScanner(private val context: Context) {
             }
         }
 
-        // 2. Neighbor Cache Probing (Queries known network neighbors)
+        // 2. Neighbor Cache Probing (Parallel probing of known network neighbors)
         launch(Dispatchers.IO) {
             val neighborCandidates = getNeighborCandidates()
-            for (candidate in neighborCandidates) {
-                val clean = candidate.removePrefix("[").removeSuffix("]").substringBefore("%")
-                if (selfIps.contains(clean)) continue
+            coroutineScope {
+                for (candidate in neighborCandidates) {
+                    val clean = candidate.removePrefix("[").removeSuffix("]").substringBefore("%")
+                    if (selfIps.contains(clean)) continue
 
-                if (isPortOpen(candidate, port, timeoutMs = 450)) {
-                    if (foundIps.add(clean)) {
-                        val name = if (clean.contains(":")) {
-                            "Android TV (${NetworkUtils.shortenIpv6(clean)})"
-                        } else {
-                            "Android TV ($clean)"
+                    launch {
+                        if (isPortOpen(candidate, port, timeoutMs = 400)) {
+                            if (foundIps.add(clean)) {
+                                val name = if (clean.contains(":")) {
+                                    "Android TV (${NetworkUtils.shortenIpv6(clean)})"
+                                } else {
+                                    "Android TV ($clean)"
+                                }
+                                Log.d(TAG, "Neighbor discovered Android TV: $candidate:$port")
+                                trySend(DiscoveredDevice(ip = candidate, port = port, name = name))
+                            }
                         }
-                        Log.d(TAG, "Neighbor discovered Android TV: $candidate:$port")
-                        trySend(DiscoveredDevice(ip = candidate, port = port, name = name))
                     }
                 }
             }
         }
 
-        // 3. Parallel IPv4 Subnet Scanner (Scans 1..254 in fast 32-socket batches)
+        // 3. High-Concurrency IPv4 Subnet Scanner (64 concurrent probes, streams results immediately)
         launch(Dispatchers.IO) {
             val localIp = getLocalIpv4Address()
             if (localIp != null) {
                 val subnetPrefix = localIp.substringBeforeLast(".") + "."
+                val probeSemaphore = Semaphore(64)
 
                 coroutineScope {
-                    val deferreds = mutableListOf<Deferred<DiscoveredDevice?>>()
-
                     for (i in 1..254) {
                         val targetIp = "$subnetPrefix$i"
                         if (selfIps.contains(targetIp)) continue
 
-                        deferreds.add(async(Dispatchers.IO) {
-                            if (isPortOpen(targetIp, port, timeoutMs)) {
-                                DiscoveredDevice(
-                                    ip = targetIp,
-                                    port = port,
-                                    name = "Android TV ($targetIp)"
-                                )
-                            } else null
-                        })
-
-                        if (deferreds.size >= 32 || i == 254) {
-                            val results = deferreds.awaitAll().filterNotNull()
-                            for (device in results) {
-                                val clean = device.ip.removePrefix("[").removeSuffix("]")
-                                if (foundIps.add(clean)) {
-                                    Log.d(TAG, "Subnet scan discovered Android TV: ${device.ip}:$port")
-                                    trySend(device)
+                        launch {
+                            probeSemaphore.withPermit {
+                                if (isPortOpen(targetIp, port, timeoutMs)) {
+                                    val clean = targetIp.removePrefix("[").removeSuffix("]")
+                                    if (foundIps.add(clean)) {
+                                        Log.d(TAG, "Subnet scan discovered Android TV: $targetIp:$port")
+                                        trySend(
+                                            DiscoveredDevice(
+                                                ip = targetIp,
+                                                port = port,
+                                                name = "Android TV ($targetIp)"
+                                            )
+                                        )
+                                    }
                                 }
                             }
-                            deferreds.clear()
                         }
                     }
                 }
             }
         }
 
-        // Keep flow active for up to 10 seconds or until caller cancels
-        delay(10000L)
+        // Keep flow active briefly for mDNS callbacks, then finish cleanly
+        delay(3800L)
     }.flowOn(Dispatchers.IO)
 
     private fun isPortOpen(ip: String, port: Int, timeoutMs: Int): Boolean {

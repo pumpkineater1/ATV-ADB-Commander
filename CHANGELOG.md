@@ -4,6 +4,22 @@ All notable changes to the **ATV ADB Commander** project are documented in this 
 
 ---
 
+## [v1.3.3] - 2026-11-28
+
+### ✨ Connect to TV UI/UX Redesign & Faster Radar Discovery
+- **Redesigned "Connect to TV" Modal Bottom Sheet (`TvDiscoveryDialog.kt`)**:
+  - Replaced the cramped `AlertDialog` with a full-width, sleek `ModalBottomSheet` matching the app's Pure Monochrome & Titanium OLED theme.
+  - Added a clean header with live scan progress bar, rescan button, and close button (eliminating awkward bottom dialog buttons).
+  - Prioritized **Nearby TVs** and **Saved TVs** at the top with friendly device names, `IPv4`/`IPv6` pills, active emerald status indicators, and crisp high-contrast `Connect` / `Switch` / `Connected` pills.
+  - Moved **Connect by IP or hostname** into a clean collapsible section at the bottom so the screen stays focused and clutter-free.
+- **2.5x Faster Parallel Radar Scanner (`TvDiscoveryScanner.kt`)**:
+  - Upgraded subnet scanning to 64 concurrent probes (`Semaphore(64)`) and parallelized neighbor cache probing so nearby TVs appear immediately without batch stalls.
+  - Reduced trailing scan idle delay from 10s to 3.8s.
+- **Clean Device Naming (`AdbManager.kt`)**:
+  - Fixed duplicate brand prefixes (e.g. `"Google Google TV Streamer"` → `"Google TV Streamer"`).
+
+---
+
 ## [v1.3.2] - 2026-11-20
 
 ### 🚀 Extreme Speed & Zero-Latency Performance Optimizations
