@@ -544,6 +544,40 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+
+                    // Continuous File Transfer Progress Dialog & Floating Minimized Banner
+                    val transferProgress by adbManager.transferProgress.collectAsState()
+                    var isTransferProgressMinimized by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(transferProgress?.fileName) {
+                        if (transferProgress != null && !transferProgress!!.isDone) {
+                            isTransferProgressMinimized = false
+                        }
+                    }
+
+                    if (transferProgress != null) {
+                        if (!isTransferProgressMinimized) {
+                            AppInstallProgressDialog(
+                                progress = transferProgress!!,
+                                onDismiss = { adbManager.dismissTransferProgress() },
+                                onMinimize = { isTransferProgressMinimized = true },
+                                isFileTransfer = true
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(bottom = 76.dp),
+                                contentAlignment = Alignment.BottomCenter
+                            ) {
+                                MinimizedInstallBanner(
+                                    progress = transferProgress!!,
+                                    onExpand = { isTransferProgressMinimized = false },
+                                    isFileTransfer = true
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

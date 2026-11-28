@@ -117,7 +117,7 @@ class AdbConnection(
 
                 when (msg.command) {
                     AdbProtocol.CMD_CNXN -> {
-                        maxData = minOf(msg.arg1, 65536)
+                        maxData = minOf(msg.arg1, 256 * 1024).coerceAtLeast(4096)
                         isConnected.set(true)
                         connectLatch.countDown()
                         Log.d(TAG, "Connected to $host:$port, maxData=$maxData")

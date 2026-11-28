@@ -46,19 +46,27 @@ class AdbSync(private val connection: AdbConnection) {
             sendHeader.put(pathBytes)
             stream.write(sendHeader.array())
 
-            // 2. Stream DATA chunks with pre-allocated zero-allocation buffer
+            // 2. Stream full 64KB DATA chunks with buffered input & zero-allocation buffer
+            val bufferedIn = if (inputStream is java.io.BufferedInputStream) inputStream else java.io.BufferedInputStream(inputStream, 256 * 1024)
             val chunkBuffer = ByteArray(8 + CHUNK_SIZE)
             val headerBuffer = ByteBuffer.wrap(chunkBuffer).order(ByteOrder.LITTLE_ENDIAN)
-            var bytesRead: Int
             var totalSent = 0L
 
-            while (inputStream.read(chunkBuffer, 8, CHUNK_SIZE).also { bytesRead = it } != -1) {
+            while (true) {
+                var filled = 0
+                while (filled < CHUNK_SIZE) {
+                    val read = bufferedIn.read(chunkBuffer, 8 + filled, CHUNK_SIZE - filled)
+                    if (read == -1) break
+                    filled += read
+                }
+                if (filled == 0) break
+
                 headerBuffer.position(0)
                 headerBuffer.putInt(ID_DATA)
-                headerBuffer.putInt(bytesRead)
-                stream.write(chunkBuffer, 0, 8 + bytesRead)
+                headerBuffer.putInt(filled)
+                stream.write(chunkBuffer, 0, 8 + filled)
 
-                totalSent += bytesRead
+                totalSent += filled
                 onProgress?.invoke(totalSent, totalBytes)
             }
 

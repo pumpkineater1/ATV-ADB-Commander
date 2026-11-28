@@ -40,7 +40,8 @@ fun AppInstallProgressDialog(
     progress: TransferProgress,
     onDismiss: () -> Unit,
     onMinimize: () -> Unit = {},
-    onLaunchOnTv: ((packageName: String) -> Unit)? = null
+    onLaunchOnTv: ((packageName: String) -> Unit)? = null,
+    isFileTransfer: Boolean = false
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -115,9 +116,10 @@ fun AppInstallProgressDialog(
                     ) {
                         Text(
                             text = when {
-                                isFailed -> "INSTALL FAILED"
-                                isSuccess -> "INSTALL COMPLETED"
+                                isFailed -> if (isFileTransfer) "TRANSFER FAILED" else "INSTALL FAILED"
+                                isSuccess -> if (isFileTransfer) "TRANSFER COMPLETED" else "INSTALL COMPLETED"
                                 progress.isInstalling -> "INSTALLING ON TV"
+                                isFileTransfer -> "TRANSFERRING TO TV"
                                 else -> "STREAMING TO TV"
                             },
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -249,8 +251,8 @@ fun AppInstallProgressDialog(
                 // Current Stage Description
                 Text(
                     text = when {
-                        isFailed -> progress.error ?: "Installation encountered an error"
-                        isSuccess -> "Package installed and verified on Android TV!"
+                        isFailed -> progress.error ?: if (isFileTransfer) "Transfer encountered an error" else "Installation encountered an error"
+                        isSuccess -> if (isFileTransfer) (progress.resultMessage?.takeIf { it.isNotEmpty() } ?: "File saved on Android TV!") else "Package installed and verified on Android TV!"
                         progress.stageText.isNotEmpty() -> progress.stageText
                         progress.isInstalling -> "Installing on Android TV OS..."
                         else -> "Streaming file to TV storage..."
@@ -362,7 +364,8 @@ fun AppInstallProgressDialog(
 fun MinimizedInstallBanner(
     progress: TransferProgress,
     onExpand: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isFileTransfer: Boolean = false
 ) {
     Surface(
         modifier = modifier
@@ -397,8 +400,12 @@ fun MinimizedInstallBanner(
 
                 Column {
                     Text(
-                        text = if (progress.isDone) "✓ ${progress.appName ?: progress.fileName} Installed"
-                        else "Installing ${progress.appName ?: progress.fileName} (${progress.percentage}%)",
+                        text = when {
+                            progress.isDone && progress.error != null -> "✕ ${progress.appName ?: progress.fileName} Failed"
+                            progress.isDone -> if (isFileTransfer) "✓ ${progress.fileName} Transferred" else "✓ ${progress.appName ?: progress.fileName} Installed"
+                            isFileTransfer -> "Sending ${progress.fileName} (${progress.percentage}%)"
+                            else -> "Installing ${progress.appName ?: progress.fileName} (${progress.percentage}%)"
+                        },
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = TellyOnSurface,
                         maxLines = 1,

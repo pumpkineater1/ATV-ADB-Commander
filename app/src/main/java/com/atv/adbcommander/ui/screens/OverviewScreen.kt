@@ -88,31 +88,66 @@ fun OverviewScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
+                var tempApk: java.io.File? = null
                 try {
                     adbManager.ensureConnected()
                     adbManager.wakeTv()
-                    val stream = context.contentResolver.openInputStream(uri)
-                    if (stream != null) {
-                        val cursor = context.contentResolver.query(uri, null, null, null, null)
-                        var size = 0L
-                        var name = "app.apk"
-                        cursor?.use {
-                            if (it.moveToFirst()) {
-                                val nameIdx = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                                val sizeIdx = it.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                                if (nameIdx >= 0) name = it.getString(nameIdx)
-                                if (sizeIdx >= 0) size = it.getLong(sizeIdx)
+
+                    val cursor = context.contentResolver.query(uri, null, null, null, null)
+                    var size = 0L
+                    var name = "app.apk"
+                    cursor?.use {
+                        if (it.moveToFirst()) {
+                            val nameIdx = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            val sizeIdx = it.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                            if (nameIdx >= 0) name = it.getString(nameIdx)
+                            if (sizeIdx >= 0) size = it.getLong(sizeIdx)
+                        }
+                    }
+
+                    // Stage briefly in cacheDir to reliably extract packageName + appName for "Open on TV"
+                    val staged = withContext(Dispatchers.IO) {
+                        val file = java.io.File(context.cacheDir, "stage_install_${System.currentTimeMillis()}.apk")
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            file.outputStream().use { output ->
+                                input.copyTo(output, bufferSize = 256 * 1024)
                             }
                         }
+                        file
+                    }
+                    tempApk = staged
+
+                    val pkgInfo = withContext(Dispatchers.IO) {
+                        try {
+                            val pm = context.packageManager
+                            val info = pm.getPackageArchiveInfo(staged.absolutePath, 0)
+                            info?.applicationInfo?.let { appInfo ->
+                                appInfo.sourceDir = staged.absolutePath
+                                appInfo.publicSourceDir = staged.absolutePath
+                                val label = appInfo.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() }
+                                Pair(info.packageName, label)
+                            } ?: Pair(info?.packageName, null)
+                        } catch (e: Exception) {
+                            Pair(null, null)
+                        }
+                    }
+
+                    val resolvedSize = if (staged.length() > 0L) staged.length() else size
+                    val resolvedAppName = pkgInfo.second ?: name.removeSuffix(".apk").replace("_", " ")
+
+                    staged.inputStream().use { apkStream ->
                         adbManager.installApk(
-                            inputStream = stream,
-                            totalBytes = size,
+                            inputStream = apkStream,
+                            totalBytes = resolvedSize,
                             fileName = name,
-                            appName = name.removeSuffix(".apk").replace("_", " ")
+                            packageName = pkgInfo.first,
+                            appName = resolvedAppName
                         ).collect { }
                     }
                 } catch (e: Exception) {
                     Toast.makeText(context, "Install error: ${e.message}", Toast.LENGTH_SHORT).show()
+                } finally {
+                    try { tempApk?.delete() } catch (_: Exception) {}
                 }
             }
         }
@@ -709,12 +744,12 @@ fun OverviewScreen(
                         border = BorderStroke(1.dp, TellyOutlineSubtle),
                         modifier = Modifier
                             .weight(1f)
-                            .height(94.dp)
+                            .height(74.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(10.dp),
+                                .padding(9.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
@@ -724,8 +759,8 @@ fun OverviewScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(7.dp))
                                         .background(TellyTealPrimary.copy(alpha = 0.15f)),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -733,7 +768,7 @@ fun OverviewScreen(
                                         imageVector = Icons.Default.Analytics,
                                         contentDescription = "Monitor",
                                         tint = TellyTealPrimary,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                                 Surface(
@@ -772,12 +807,12 @@ fun OverviewScreen(
                         border = BorderStroke(1.dp, TellyOutlineSubtle),
                         modifier = Modifier
                             .weight(1f)
-                            .height(94.dp)
+                            .height(74.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(10.dp),
+                                .padding(9.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
@@ -787,8 +822,8 @@ fun OverviewScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(7.dp))
                                         .background(Color(0xFF64B5F6).copy(alpha = 0.15f)),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -796,7 +831,7 @@ fun OverviewScreen(
                                         imageVector = Icons.Default.Terminal,
                                         contentDescription = "Shell",
                                         tint = Color(0xFF64B5F6),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                                 Surface(
@@ -835,12 +870,12 @@ fun OverviewScreen(
                         border = BorderStroke(1.dp, TellyOutlineSubtle),
                         modifier = Modifier
                             .weight(1f)
-                            .height(94.dp)
+                            .height(74.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(10.dp),
+                                .padding(9.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
@@ -850,8 +885,8 @@ fun OverviewScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(7.dp))
                                         .background(Color(0xFFFFB74D).copy(alpha = 0.15f)),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -859,7 +894,7 @@ fun OverviewScreen(
                                         imageVector = Icons.Default.SettingsBackupRestore,
                                         contentDescription = "Backup",
                                         tint = Color(0xFFFFB74D),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                                 Surface(
@@ -894,21 +929,21 @@ fun OverviewScreen(
         }
 
         // ==========================================
-        // 3. Three Big Rounded Action Cards (Exact match to tv-page.png)
+        // 3. Compact 4-Tile Quick Actions (Install, Debloat, Send, Cast)
         // ==========================================
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Card 1: + Install app
+                // Tile 1: Install app
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = TellySurfaceContainer,
                     border = BorderStroke(1.dp, TellyOutlineSubtle),
                     modifier = Modifier
                         .weight(1f)
-                        .height(106.dp)
+                        .height(74.dp)
                         .clickable {
                             scope.launch {
                                 try {
@@ -921,7 +956,7 @@ fun OverviewScreen(
                         }
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -929,29 +964,31 @@ fun OverviewScreen(
                             imageVector = Icons.Default.Add,
                             contentDescription = "Install app",
                             tint = TellyOnSurface,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(20.dp)
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(5.dp))
                         Text(
-                            text = "Install app",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = TellyOnSurface
+                            text = "Install",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TellyOnSurface,
+                            maxLines = 1
                         )
                     }
                 }
 
-                // Card 2: Debloat (with Badge Count)
+                // Tile 2: Debloat (with Badge Count)
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = TellyTealDark,
-                    border = BorderStroke(1.dp, TellyTealPrimary.copy(alpha = 0.5f)),
+                    border = BorderStroke(1.dp, TellyTealPrimary.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .weight(1f)
-                        .height(106.dp)
+                        .height(74.dp)
                         .clickable { onNavigateToApps() }
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -962,7 +999,7 @@ fun OverviewScreen(
                                         containerColor = TellyError,
                                         contentColor = Color.Black
                                     ) {
-                                        Text("$debloatCount")
+                                        Text("$debloatCount", fontSize = 9.sp)
                                     }
                                 }
                             }
@@ -971,26 +1008,28 @@ fun OverviewScreen(
                                 imageVector = Icons.Default.CleaningServices,
                                 contentDescription = "Debloat",
                                 tint = TellyTealGlow,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(5.dp))
                         Text(
                             text = "Debloat",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = TellyTealGlow
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TellyTealGlow,
+                            maxLines = 1
                         )
                     }
                 }
 
-                // Card 3: Send file
+                // Tile 3: Send file
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = TellySurfaceContainer,
                     border = BorderStroke(1.dp, TellyOutlineSubtle),
                     modifier = Modifier
                         .weight(1f)
-                        .height(106.dp)
+                        .height(74.dp)
                         .clickable {
                             scope.launch {
                                 val mounts = adbManager.fetchStorageMounts()
@@ -1005,7 +1044,7 @@ fun OverviewScreen(
                         }
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -1013,110 +1052,92 @@ fun OverviewScreen(
                             imageVector = Icons.Default.Send,
                             contentDescription = "Send file",
                             tint = TellyOnSurface,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(19.dp)
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(5.dp))
                         Text(
                             text = "Send file",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = TellyOnSurface
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TellyOnSurface,
+                            maxLines = 1
                         )
                     }
                 }
-            }
-        }
 
-        // ==========================================
-        // 3.5. Universal URL Caster Card (Audio, Video, Webpage, YouTube)
-        // ==========================================
-        item {
-            TellyCard(
-                onClick = { showUrlCasterDialog = true }
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                // Tile 4: Cast media (Compact, matching Send file)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = TellySurfaceContainer,
+                    border = BorderStroke(1.dp, TellyOutlineSubtle),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(74.dp)
+                        .clickable { showUrlCasterDialog = true }
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = TellyTealDark,
-                        modifier = Modifier.size(44.dp)
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Cast,
-                                contentDescription = "Cast URL",
-                                tint = TellyTealGlow,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.width(14.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Cast Media or Web URL",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = TellyOnSurface
+                        Icon(
+                            imageVector = Icons.Default.Cast,
+                            contentDescription = "Cast media",
+                            tint = TellyTealGlow,
+                            modifier = Modifier.size(19.dp)
                         )
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(5.dp))
                         Text(
-                            text = "Open YouTube, video streams (.mp4/.m3u8), music, or websites on TV",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TellyOnSurfaceVariant
+                            text = "Cast media",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TellyOnSurface,
+                            maxLines = 1
                         )
                     }
-
-                    Icon(
-                        imageVector = Icons.Default.PlayCircle,
-                        contentDescription = "Play",
-                        tint = TellyTealPrimary,
-                        modifier = Modifier.size(26.dp)
-                    )
                 }
             }
         }
 
         // ==========================================
-        // 3.6. Wireless & Bluetooth Devices Card
+        // 3.6. Wireless & Bluetooth Devices Card (Compact)
         // ==========================================
         item {
             TellyCard(
-                onClick = { showWirelessDialog = true }
+                onClick = { showWirelessDialog = true },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(11.dp),
                         color = Color(0xFF1565C0).copy(alpha = 0.2f),
                         border = BorderStroke(1.dp, Color(0xFF1976D2).copy(alpha = 0.4f)),
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.SettingsBluetooth,
                                 contentDescription = "Wireless & Devices",
                                 tint = Color(0xFF64B5F6),
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
 
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(12.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Wireless & Bluetooth Devices",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            text = "Wireless & Bluetooth",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = TellyOnSurface
                         )
-                        Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Silently manage TV Bluetooth headphones, remotes & Wi-Fi",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Headphones, remotes & Wi-Fi",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                             color = TellyOnSurfaceVariant
                         )
                     }
@@ -1125,7 +1146,7 @@ fun OverviewScreen(
                         imageVector = Icons.Default.ChevronRight,
                         contentDescription = null,
                         tint = TellyOnSurfaceVariant,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

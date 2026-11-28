@@ -103,6 +103,13 @@ class AdbManager(private val context: Context) {
         _installProgress.value = null
     }
 
+    private val _transferProgress = MutableStateFlow<TransferProgress?>(null)
+    val transferProgress: StateFlow<TransferProgress?> = _transferProgress.asStateFlow()
+
+    fun dismissTransferProgress() {
+        _transferProgress.value = null
+    }
+
     private val _installedApps = MutableStateFlow<List<TvAppInfo>>(emptyList())
     val installedApps: StateFlow<List<TvAppInfo>> = _installedApps.asStateFlow()
 
@@ -808,7 +815,8 @@ class AdbManager(private val context: Context) {
         inputStream: InputStream,
         remotePath: String,
         totalBytes: Long,
-        fileName: String
+        fileName: String,
+        trackGlobalProgress: Boolean = true
     ): Flow<TransferProgress> = channelFlow {
         val conn = ensureConnected()
         val sync = AdbSync(conn)
@@ -816,14 +824,16 @@ class AdbManager(private val context: Context) {
         var lastTime = System.currentTimeMillis()
         var lastBytes = 0L
 
-        send(
-            TransferProgress(
-                fileName = fileName,
-                bytesTransferred = 0,
-                totalBytes = totalBytes,
-                percentage = 0
-            )
+        val initial = TransferProgress(
+            fileName = fileName,
+            bytesTransferred = 0,
+            totalBytes = totalBytes,
+            percentage = 0,
+            progressFraction = 0f,
+            stageText = "Starting transfer to $remotePath..."
         )
+        if (trackGlobalProgress) _transferProgress.value = initial
+        send(initial)
 
         try {
             val parentDir = remotePath.substringBeforeLast('/')
@@ -836,43 +846,52 @@ class AdbManager(private val context: Context) {
             sync.push(inputStream, remotePath, totalBytes) { transferred, total ->
                 val now = System.currentTimeMillis()
                 val timeDiff = now - lastTime
-                var speedKbps = 0L
-                if (timeDiff >= 300) {
+                if (timeDiff >= 150 || transferred == total) {
                     val bytesDiff = transferred - lastBytes
-                    speedKbps = (bytesDiff * 1000) / (timeDiff * 1024)
+                    val speedKbps = if (timeDiff > 0) (bytesDiff * 1000) / (timeDiff * 1024) else 0L
                     lastTime = now
                     lastBytes = transferred
-                    val percent = if (total > 0) ((transferred * 100) / total).toInt() else 0
-
-                    trySend(
-                        TransferProgress(
-                            fileName = fileName,
-                            bytesTransferred = transferred,
-                            totalBytes = total,
-                            percentage = percent,
-                            speedKbps = speedKbps
-                        )
+                    val percent = if (total > 0) ((transferred * 100) / total).toInt().coerceIn(0, 100) else 0
+                    val fraction = if (total > 0) (transferred.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                    val speedText = when {
+                        speedKbps >= 1024 -> String.format(java.util.Locale.US, "%.1f MB/s", speedKbps / 1024f)
+                        speedKbps > 0 -> "$speedKbps KB/s"
+                        else -> "Transferring..."
+                    }
+                    val update = TransferProgress(
+                        fileName = fileName,
+                        bytesTransferred = transferred,
+                        totalBytes = total,
+                        percentage = percent,
+                        progressFraction = fraction,
+                        speedKbps = speedKbps,
+                        stageText = "Sending to $remotePath • $speedText"
                     )
+                    if (trackGlobalProgress) _transferProgress.value = update
+                    trySend(update)
                 }
             }
 
-            send(
-                TransferProgress(
-                    fileName = fileName,
-                    bytesTransferred = totalBytes,
-                    totalBytes = totalBytes,
-                    percentage = 100,
-                    isDone = true,
-                    resultMessage = "Successfully transferred to $remotePath"
-                )
+            val done = TransferProgress(
+                fileName = fileName,
+                bytesTransferred = totalBytes,
+                totalBytes = totalBytes,
+                percentage = 100,
+                progressFraction = 1f,
+                isDone = true,
+                stageText = "Saved to $remotePath",
+                resultMessage = "Successfully transferred to $remotePath"
             )
+            if (trackGlobalProgress) _transferProgress.value = done
+            send(done)
         } catch (e: Exception) {
-            send(
-                TransferProgress(
-                    fileName = fileName,
-                    error = e.localizedMessage ?: "File transfer failed"
-                )
+            val err = TransferProgress(
+                fileName = fileName,
+                isDone = true,
+                error = e.localizedMessage ?: "File transfer failed"
             )
+            if (trackGlobalProgress) _transferProgress.value = err
+            send(err)
         }
     }.flowOn(Dispatchers.IO)
 
@@ -3725,7 +3744,7 @@ class AdbManager(private val context: Context) {
         val remoteTmp = "/data/local/tmp/$apkFileName"
         try {
             FileInputStream(apkFile).use { fis ->
-                pushFile(fis, remoteTmp, apkFile.length(), apkFileName).collect {}
+                pushFile(fis, remoteTmp, apkFile.length(), apkFileName, trackGlobalProgress = false).collect {}
             }
             val installRes = runShell("pm install -r -d -g \"$remoteTmp\"")
             runShell("rm -f \"$remoteTmp\"")

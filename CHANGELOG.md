@@ -4,6 +4,22 @@ All notable changes to the **ATV ADB Commander** project are documented in this 
 
 ---
 
+## [v1.3.4] - 2026-11-29
+
+### ⚡ High-Speed File & APK Transfers, Progress Bar, Open-on-TV & Compact Overview
+- **Up to 64x Larger ADB Transfer Packets (`AdbProtocol.kt`, `AdbConnection.kt`, `AdbSync.kt`)**:
+  - Upgraded ADB protocol negotiation to `CONNECT_VERSION = 0x01000001` with `256 KB` `maxData` (replacing legacy `4 KB` packets that required 16 roundtrip `OKAY` ACKs per `64 KB` chunk).
+  - Added `256 KB` buffered input streaming and full `64 KB` chunk coalescing in `AdbSync.push()`, dramatically boosting file transfer and APK installation speeds over Wi-Fi.
+- **Global File Transfer Progress Bar (`AdbManager.kt`, `AppInstallProgressDialog.kt`, `MainActivity.kt`)**:
+  - Added global `transferProgress` state so sending files from Overview or File Explorer displays a live progress dialog (percentage, MB/s speed, bytes transferred, and minimizable floating banner).
+- **"Open on TV" Prompt After Installing Any Local APK (`OverviewScreen.kt`)**:
+  - Automatically extracts `packageName` and `appName` from picked APKs before installation so the emerald **Open on TV** launch button always appears upon completion.
+- **Compact Home Overview Layout (`OverviewScreen.kt`)**:
+  - Shrunk **Install**, **Debloat**, **Send file**, and **Cast media** into a uniform, compact 4-button action row (`74dp` height) matching each other cleanly.
+  - Compacted **Core TV Tools** (`Monitor`, `Terminal`, `Backup`) and **Wireless & Bluetooth** cards for faster scannability.
+
+---
+
 ## [v1.3.3] - 2026-11-28
 
 ### ✨ Connect to TV UI/UX Redesign & Faster Radar Discovery

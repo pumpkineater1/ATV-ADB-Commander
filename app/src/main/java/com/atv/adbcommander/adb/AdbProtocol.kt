@@ -22,8 +22,8 @@ object AdbProtocol {
     const val AUTH_TYPE_SIGNATURE = 2
     const val AUTH_TYPE_RSA_PUBLIC = 3
 
-    const val CONNECT_VERSION = 0x01000000
-    const val CONNECT_MAXDATA = 4096
+    const val CONNECT_VERSION = 0x01000001
+    const val CONNECT_MAXDATA = 256 * 1024
 
     class AdbMessage(
         val command: Int,
