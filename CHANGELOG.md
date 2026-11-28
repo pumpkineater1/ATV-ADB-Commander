@@ -4,6 +4,19 @@ All notable changes to the **ATV ADB Commander** project are documented in this 
 
 ---
 
+## [v1.3.5] - 2026-11-29
+
+### 🚀 ART `speed-profile` / `speed` Optimization & Instant Cold Launches
+- **Instant Cold Launches for ATV ADB Commander (`AdbManager.kt`, `baseline-prof.txt`, `build.gradle.kts`)**:
+  - Added `androidx.profileinstaller:profileinstaller` and curated `baseline-prof.txt` covering startup, Compose UI, and ADB protocol hot paths so Android ART compiles them with `speed-profile`.
+  - Moved `AdbCrypto` RSA key loading and disk cache hydration off the Main Thread during `Application.onCreate()` onto `Dispatchers.IO` for instant first-frame cold launches.
+- **TV App ART Optimizer (`AdbManager.kt`, `TweaksScreen.kt`, `MonitorScreen.kt`)**:
+  - Added **ART App Speed Optimizer** in **Tweaks** to batch-compile all user TV apps & active launcher using `cmd package compile -m speed-profile -f` or `speed` with live progress.
+  - Added per-app **Speed-Profile** & **Full Speed** buttons in the **Apps** details sheet.
+  - Automatically runs `cmd package compile -m speed-profile -f` right after sideloading an APK so newly installed TV apps cold-launch fast immediately.
+
+---
+
 ## [v1.3.4] - 2026-11-29
 
 ### ⚡ High-Speed File & APK Transfers, Progress Bar, Open-on-TV & Compact Overview

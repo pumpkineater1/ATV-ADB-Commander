@@ -363,14 +363,18 @@ class AdbManager(private val context: Context) {
         }
     }
 
+    private var initJob: kotlinx.coroutines.Job? = null
+
     init {
-        try {
-            crypto = AdbCrypto.loadOrGenerate(context)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error initializing AdbCrypto: ${e.message}")
+        initJob = managerScope.launch(Dispatchers.IO) {
+            try {
+                crypto = AdbCrypto.loadOrGenerate(context)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error initializing AdbCrypto: ${e.message}")
+            }
+            _savedDevices.value = getSavedDevices()
+            loadCachedAppsFromDisk()
         }
-        _savedDevices.value = getSavedDevices()
-        loadCachedAppsFromDisk()
     }
 
     /**
@@ -407,6 +411,7 @@ class AdbManager(private val context: Context) {
         loadCachedTelemetryForTarget(resolvedHost)
 
         try {
+            initJob?.join()
             if (crypto == null) {
                 crypto = AdbCrypto.loadOrGenerate(context)
             }
@@ -1027,6 +1032,26 @@ class AdbManager(private val context: Context) {
                 tickerJob.cancel()
             }
             val isSuccess = output.contains("Success", ignoreCase = true)
+
+            // Step 3.5: Pre-compile with ART speed-profile so cold launches stay quick
+            if (isSuccess && !packageName.isNullOrBlank()) {
+                val optTick = TransferProgress(
+                    fileName = fileName,
+                    appName = resolvedAppName,
+                    packageName = packageName,
+                    bytesTransferred = totalBytes,
+                    totalBytes = totalBytes,
+                    percentage = 99,
+                    progressFraction = 0.99f,
+                    isInstalling = true,
+                    stageText = "Optimizing cold launch (ART speed-profile)..."
+                )
+                _installProgress.value = optTick
+                trySend(optTick)
+                try {
+                    runShell("cmd package compile -m speed-profile -f $packageName")
+                } catch (ignored: Exception) {}
+            }
 
             // Step 4: Final completion state (100% or Error)
             val finalState = TransferProgress(
@@ -2566,6 +2591,73 @@ class AdbManager(private val context: Context) {
             }
         } catch (e: Exception) {
             Pair(0, "Cleaner error: ${e.message}")
+        }
+    }
+
+    /**
+     * Compiles a TV package using ART dex2oat (`speed-profile` or `speed`)
+     * so cold launches stay quick and UI stays responsive.
+     */
+    suspend fun compilePackageArt(packageName: String, mode: String = "speed-profile"): String = withContext(Dispatchers.IO) {
+        val safeMode = if (mode == "speed") "speed" else "speed-profile"
+        try {
+            val out = runShell("cmd package compile -m $safeMode -f $packageName").trim()
+            if (out.contains("Success", ignoreCase = true) || out.isEmpty()) {
+                "Optimized $packageName ($safeMode)"
+            } else {
+                "$packageName: $out"
+            }
+        } catch (e: Exception) {
+            "ART compile failed: ${e.message}"
+        }
+    }
+
+    /**
+     * Compiles all user-installed TV apps (and active launcher) with ART `speed-profile` or `speed`
+     * for fast cold launches across the TV.
+     */
+    suspend fun optimizeAllTvApps(
+        mode: String = "speed-profile",
+        onProgress: ((current: Int, total: Int, pkg: String) -> Unit)? = null
+    ): String = withContext(Dispatchers.IO) {
+        val safeMode = if (mode == "speed") "speed" else "speed-profile"
+        try {
+            val rawUser = runShell("pm list packages -3").trim()
+            val pkgs = rawUser.lines()
+                .mapNotNull { line ->
+                    val t = line.trim()
+                    if (t.startsWith("package:")) t.removePrefix("package:").trim() else null
+                }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .toMutableList()
+
+            // Also include active TV home launcher if resolved
+            try {
+                val resolved = runShell("pm resolve-activity -c android.intent.category.HOME -a android.intent.action.MAIN").trim()
+                val launcherPkg = Regex("packageName=([a-zA-Z0-9_.]+)").find(resolved)?.groupValues?.get(1)
+                if (!launcherPkg.isNullOrBlank() && !pkgs.contains(launcherPkg)) {
+                    pkgs.add(0, launcherPkg)
+                }
+            } catch (_: Exception) {}
+
+            if (pkgs.isEmpty()) return@withContext "No user apps found to optimize."
+
+            var successCount = 0
+            pkgs.forEachIndexed { index, pkg ->
+                withContext(Dispatchers.Main) {
+                    onProgress?.invoke(index + 1, pkgs.size, pkg)
+                }
+                val res = try {
+                    runShell("cmd package compile -m $safeMode -f $pkg").trim()
+                } catch (_: Exception) { "" }
+                if (res.contains("Success", ignoreCase = true)) {
+                    successCount++
+                }
+            }
+            "Optimized $successCount/${pkgs.size} apps ($safeMode) for fast cold launches!"
+        } catch (e: Exception) {
+            "Optimizer error: ${e.message}"
         }
     }
 

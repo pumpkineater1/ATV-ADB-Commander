@@ -11,8 +11,8 @@ android {
         applicationId = "com.atv.adbcommander"
         minSdk = 24
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.3.4"
+        versionCode = 7
+        versionName = "1.3.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -64,8 +64,9 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.2")
 
-    // Coroutines
+    // Coroutines & Startup Profile Installer (ART speed-profile)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

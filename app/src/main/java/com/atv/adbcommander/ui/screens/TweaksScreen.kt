@@ -66,6 +66,8 @@ fun TweaksScreen(
 
     var isPurgingCache by remember { mutableStateOf(false) }
     var isCleaningApks by remember { mutableStateOf(false) }
+    var isOptimizingArt by remember { mutableStateOf(false) }
+    var artOptimizeStatus by remember { mutableStateOf("") }
 
     val refreshTweaks = {
         if (isConnected) {
@@ -527,6 +529,90 @@ fun TweaksScreen(
                             colors = ButtonDefaults.filledTonalButtonColors(containerColor = TellySurfaceContainerHigh)
                         ) {
                             Text(if (isCleaningApks) "Cleaning..." else "Clean orphaned APKs")
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = TellyOutlineSubtle, modifier = Modifier.padding(vertical = 4.dp))
+
+                // Action 4.5: ART Speed Optimizer (speed-profile / speed)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Bolt,
+                            contentDescription = null,
+                            tint = TellySuccess,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "ART App Speed Optimizer",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = TellyOnSurface
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (isOptimizingArt && artOptimizeStatus.isNotEmpty()) artOptimizeStatus
+                        else "Pre-compile TV apps (speed-profile / speed) so cold launches stay quick.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isOptimizingArt) TellySuccess else TellyOnSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    isOptimizingArt = true
+                                    artOptimizeStatus = "Starting speed-profile optimization..."
+                                    val msg = adbManager.optimizeAllTvApps("speed-profile") { cur, tot, pkg ->
+                                        artOptimizeStatus = "Optimizing ($cur/$tot): ${pkg.substringAfterLast('.')}"
+                                    }
+                                    isOptimizingArt = false
+                                    artOptimizeStatus = ""
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            enabled = isConnected && !isOptimizingArt,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = TellyTealDark,
+                                contentColor = TellyTealGlow
+                            )
+                        ) {
+                            Text(if (isOptimizingArt) "Optimizing..." else "Speed-Profile", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        FilledTonalButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    isOptimizingArt = true
+                                    artOptimizeStatus = "Starting full speed AOT compile..."
+                                    val msg = adbManager.optimizeAllTvApps("speed") { cur, tot, pkg ->
+                                        artOptimizeStatus = "Compiling ($cur/$tot): ${pkg.substringAfterLast('.')}"
+                                    }
+                                    isOptimizingArt = false
+                                    artOptimizeStatus = ""
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            enabled = isConnected && !isOptimizingArt,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = TellySurfaceContainerHigh,
+                                contentColor = TellyOnSurface
+                            )
+                        ) {
+                            Text("Full Speed (AOT)", fontSize = 12.sp)
                         }
                     }
                 }

@@ -1978,6 +1978,48 @@ fun AppDetailsBottomSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            // Row 2.5: ART Speed Compile (speed-profile / speed) for fast cold launches
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            Toast.makeText(context, "Compiling speed-profile...", Toast.LENGTH_SHORT).show()
+                            val res = adbManager.compilePackageArt(app.packageName, "speed-profile")
+                            Toast.makeText(context, res, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = TellyTealDark, contentColor = TellySuccess),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Speed-Profile", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                FilledTonalButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            Toast.makeText(context, "Compiling full speed AOT...", Toast.LENGTH_SHORT).show()
+                            val res = adbManager.compilePackageArt(app.packageName, "speed")
+                            Toast.makeText(context, res, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = TellySurfaceContainerHigh, contentColor = TellyOnSurface),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Full Speed", fontSize = 12.sp)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             // Row 3: Uninstall (if user) & TV Settings
             Row(
                 modifier = Modifier.fillMaxWidth(),
