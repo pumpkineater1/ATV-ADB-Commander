@@ -3850,6 +3850,333 @@ class AdbManager(private val context: Context) {
         }
     }
 
+    // ==========================================
+    // Single-App APK Backup & Restore (Any TV App)
+    // ==========================================
+
+    suspend fun backupSingleApp(
+        packageName: String,
+        appName: String? = null,
+        versionName: String = ""
+    ): Result<SavedAppBackup> = withContext(Dispatchers.IO) {
+        val displayName = appName?.takeIf { it.isNotBlank() } ?: packageName.substringAfterLast('.')
+        try {
+            val conn = ensureConnected()
+            val pmOut = runShell("pm path $packageName").trim()
+            val apkPaths = pmOut.lines()
+                .mapNotNull { line ->
+                    val t = line.trim()
+                    if (t.startsWith("package:")) t.removePrefix("package:").trim() else null
+                }
+                .filter { it.isNotBlank() }
+
+            if (apkPaths.isEmpty()) {
+                return@withContext Result.failure(Exception("No APK found on TV for $packageName"))
+            }
+
+            // Query total size across all APKs (base + splits) for accurate progress bar
+            val sizes = mutableListOf<Long>()
+            for (path in apkPaths) {
+                val statOut = runShell("stat -c %s \"$path\" 2>/dev/null || ls -l \"$path\"").trim()
+                val sizeVal = statOut.toLongOrNull()
+                    ?: Regex("\\s+(\\d+)\\s+").find(statOut)?.groupValues?.get(1)?.toLongOrNull()
+                    ?: 0L
+                sizes.add(sizeVal)
+            }
+            val totalBytes = sizes.sum()
+
+            val savedAppsRoot = File(getBackupBaseDir(), "SavedApps")
+            val safePkg = packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val appDir = File(savedAppsRoot, safePkg)
+            if (appDir.exists()) appDir.deleteRecursively()
+            appDir.mkdirs()
+
+            _transferProgress.value = TransferProgress(
+                fileName = "$displayName.apk",
+                appName = displayName,
+                packageName = packageName,
+                bytesTransferred = 0,
+                totalBytes = totalBytes,
+                percentage = 0,
+                progressFraction = 0f,
+                stageText = "Backing up $displayName from TV..."
+            )
+
+            val sync = AdbSync(conn)
+            var cumulativeBytes = 0L
+            var lastTime = System.currentTimeMillis()
+            var lastBytes = 0L
+            val savedFileNames = mutableListOf<String>()
+
+            apkPaths.forEachIndexed { index, remotePath ->
+                val localFileName = if (apkPaths.size == 1) {
+                    "$safePkg.apk"
+                } else {
+                    remotePath.substringAfterLast('/').ifBlank { "split_$index.apk" }
+                }
+                val localFile = File(appDir, localFileName)
+                val baseOffset = cumulativeBytes
+
+                java.io.BufferedOutputStream(java.io.FileOutputStream(localFile), 256 * 1024).use { bos ->
+                    sync.pull(remotePath, bos) { received ->
+                        val totalNow = baseOffset + received
+                        val now = System.currentTimeMillis()
+                        val timeDiff = now - lastTime
+                        if (timeDiff >= 150) {
+                            val bytesDiff = totalNow - lastBytes
+                            val speedKbps = if (timeDiff > 0) (bytesDiff * 1000) / (timeDiff * 1024) else 0L
+                            lastTime = now
+                            lastBytes = totalNow
+                            val pct = if (totalBytes > 0) ((totalNow * 100) / totalBytes).toInt().coerceIn(0, 100) else 0
+                            val frac = if (totalBytes > 0) (totalNow.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                            val speedText = when {
+                                speedKbps >= 1024 -> String.format(java.util.Locale.US, "%.1f MB/s", speedKbps / 1024f)
+                                speedKbps > 0 -> "$speedKbps KB/s"
+                                else -> "Pulling..."
+                            }
+                            _transferProgress.value = TransferProgress(
+                                fileName = "$displayName.apk",
+                                appName = displayName,
+                                packageName = packageName,
+                                bytesTransferred = totalNow,
+                                totalBytes = totalBytes,
+                                percentage = pct,
+                                progressFraction = frac,
+                                speedKbps = speedKbps,
+                                stageText = "Backing up $displayName • $speedText"
+                            )
+                        }
+                    }
+                }
+                cumulativeBytes += localFile.length()
+                savedFileNames.add(localFileName)
+            }
+
+            val ts = System.currentTimeMillis()
+            val deviceName = _overviewTelemetry.value.model.ifBlank { "Android TV" }
+            val isSplit = savedFileNames.size > 1
+            val meta = JSONObject().apply {
+                put("packageName", packageName)
+                put("appName", displayName)
+                put("versionName", versionName)
+                put("sourceDevice", deviceName)
+                put("timestamp", ts)
+                put("totalSizeBytes", cumulativeBytes)
+                put("isSplitBundle", isSplit)
+                put("apkFiles", org.json.JSONArray(savedFileNames))
+            }
+            File(appDir, "app_backup.json").writeText(meta.toString(2))
+
+            _transferProgress.value = TransferProgress(
+                fileName = "$displayName.apk",
+                appName = displayName,
+                packageName = packageName,
+                bytesTransferred = cumulativeBytes,
+                totalBytes = cumulativeBytes,
+                percentage = 100,
+                progressFraction = 1f,
+                isDone = true,
+                stageText = "Saved to Downloads/ATVCommander_Backups/SavedApps/$safePkg",
+                resultMessage = "Backed up $displayName (${if (isSplit) "${savedFileNames.size} split APKs" else "APK"})!"
+            )
+
+            Result.success(
+                SavedAppBackup(
+                    packageName = packageName,
+                    appName = displayName,
+                    versionName = versionName,
+                    sourceDevice = deviceName,
+                    timestamp = ts,
+                    totalSizeBytes = cumulativeBytes,
+                    isSplitBundle = isSplit,
+                    storagePath = appDir.absolutePath
+                )
+            )
+        } catch (e: Exception) {
+            _transferProgress.value = TransferProgress(
+                fileName = "$displayName.apk",
+                appName = displayName,
+                packageName = packageName,
+                isDone = true,
+                error = e.localizedMessage ?: "App backup failed"
+            )
+            Result.failure(e)
+        }
+    }
+
+    fun getSavedAppBackups(): List<SavedAppBackup> {
+        val list = mutableListOf<SavedAppBackup>()
+        val seenPkgs = mutableSetOf<String>()
+        for (root in getAllBackupDirs()) {
+            val savedAppsDir = File(root, "SavedApps")
+            if (!savedAppsDir.exists() || !savedAppsDir.isDirectory) continue
+            val dirs = savedAppsDir.listFiles() ?: continue
+            for (dir in dirs) {
+                if (!dir.isDirectory) continue
+                val metaFile = File(dir, "app_backup.json")
+                if (metaFile.exists()) {
+                    try {
+                        val obj = JSONObject(metaFile.readText())
+                        val pkg = obj.optString("packageName", dir.name)
+                        if (seenPkgs.add(pkg)) {
+                            list.add(
+                                SavedAppBackup(
+                                    packageName = pkg,
+                                    appName = obj.optString("appName", pkg),
+                                    versionName = obj.optString("versionName", ""),
+                                    sourceDevice = obj.optString("sourceDevice", "Android TV"),
+                                    timestamp = obj.optLong("timestamp", metaFile.lastModified()),
+                                    totalSizeBytes = obj.optLong("totalSizeBytes", 0L),
+                                    isSplitBundle = obj.optBoolean("isSplitBundle", false),
+                                    storagePath = dir.absolutePath
+                                )
+                            )
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Error parsing app_backup.json: ${e.message}")
+                    }
+                }
+            }
+        }
+        return list.sortedByDescending { it.timestamp }
+    }
+
+    fun deleteSavedAppBackup(packageName: String): Boolean {
+        val safePkg = packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        var deleted = false
+        for (root in getAllBackupDirs()) {
+            val dir = File(File(root, "SavedApps"), safePkg)
+            if (dir.exists()) {
+                deleted = dir.deleteRecursively() || deleted
+            }
+        }
+        return deleted
+    }
+
+    suspend fun restoreSavedAppBackup(backup: SavedAppBackup) = withContext(Dispatchers.IO) {
+        val appDir = File(backup.storagePath)
+        val apks = appDir.listFiles { f -> f.isFile && f.name.endsWith(".apk", ignoreCase = true) }?.toList().orEmpty()
+        if (apks.isEmpty()) {
+            _installProgress.value = TransferProgress(
+                fileName = "${backup.appName}.apk",
+                appName = backup.appName,
+                packageName = backup.packageName,
+                isDone = true,
+                error = "No APK files found in backup folder"
+            )
+            return@withContext
+        }
+
+        if (apks.size == 1) {
+            val apk = apks.first()
+            apk.inputStream().use { stream ->
+                installApk(
+                    inputStream = stream,
+                    totalBytes = apk.length(),
+                    fileName = apk.name,
+                    packageName = backup.packageName,
+                    appName = backup.appName
+                ).collect {}
+            }
+            return@withContext
+        }
+
+        // Split-APK Bundle Restore via pm install-create / install-write / install-commit
+        val totalBytes = apks.sumOf { it.length() }
+        val remoteDir = "/data/local/tmp/atv_split_${System.currentTimeMillis()}"
+        try {
+            ensureConnected()
+            wakeTv()
+            runShell("mkdir -p \"$remoteDir\"")
+
+            var uploadedSoFar = 0L
+            val remoteFiles = mutableListOf<Pair<String, Long>>()
+
+            apks.forEachIndexed { idx, apk ->
+                _installProgress.value = TransferProgress(
+                    fileName = apk.name,
+                    appName = backup.appName,
+                    packageName = backup.packageName,
+                    bytesTransferred = uploadedSoFar,
+                    totalBytes = totalBytes,
+                    percentage = ((uploadedSoFar * 70) / totalBytes.coerceAtLeast(1L)).toInt(),
+                    progressFraction = (uploadedSoFar.toFloat() / totalBytes.coerceAtLeast(1L) * 0.7f),
+                    stageText = "Uploading split ${idx + 1}/${apks.size} (${apk.name})..."
+                )
+                val remotePath = "$remoteDir/${apk.name}"
+                apk.inputStream().use { stream ->
+                    pushFile(stream, remotePath, apk.length(), apk.name, trackGlobalProgress = false).collect {}
+                }
+                uploadedSoFar += apk.length()
+                remoteFiles.add(remotePath to apk.length())
+            }
+
+            _installProgress.value = TransferProgress(
+                fileName = "${backup.appName} (Bundle)",
+                appName = backup.appName,
+                packageName = backup.packageName,
+                bytesTransferred = totalBytes,
+                totalBytes = totalBytes,
+                percentage = 75,
+                progressFraction = 0.75f,
+                isInstalling = true,
+                stageText = "Creating split-APK install session..."
+            )
+
+            val createOut = runShell("pm install-create -r -d -g -S $totalBytes").trim()
+            val sessionId = Regex("\\[(\\d+)\\]").find(createOut)?.groupValues?.get(1)
+                ?: throw java.io.IOException("Failed to create install session: $createOut")
+
+            remoteFiles.forEachIndexed { idx, (rPath, rSize) ->
+                runShell("pm install-write -S $rSize $sessionId split_$idx.apk \"$rPath\"")
+            }
+
+            _installProgress.value = TransferProgress(
+                fileName = "${backup.appName} (Bundle)",
+                appName = backup.appName,
+                packageName = backup.packageName,
+                bytesTransferred = totalBytes,
+                totalBytes = totalBytes,
+                percentage = 92,
+                progressFraction = 0.92f,
+                isInstalling = true,
+                stageText = "Committing split-APK bundle on TV..."
+            )
+
+            val commitOut = runShell("pm install-commit $sessionId").trim()
+            runShell("rm -rf \"$remoteDir\"")
+
+            val isSuccess = commitOut.contains("Success", ignoreCase = true)
+            if (isSuccess) {
+                try { runShell("cmd package compile -m speed-profile -f ${backup.packageName}") } catch (_: Exception) {}
+                managerScope.launch { fetchInstalledApps() }
+            }
+
+            _installProgress.value = TransferProgress(
+                fileName = "${backup.appName} (Bundle)",
+                appName = backup.appName,
+                packageName = backup.packageName,
+                bytesTransferred = totalBytes,
+                totalBytes = totalBytes,
+                percentage = if (isSuccess) 100 else 92,
+                progressFraction = if (isSuccess) 1f else 0.92f,
+                isDone = true,
+                stageText = if (isSuccess) "Restored ${backup.appName} on TV!" else "Restore failed: $commitOut",
+                resultMessage = if (isSuccess) "Restored ${backup.appName} on TV!" else commitOut,
+                error = if (!isSuccess) commitOut else null
+            )
+        } catch (e: Exception) {
+            try { runShell("rm -rf \"$remoteDir\"") } catch (_: Exception) {}
+            _installProgress.value = TransferProgress(
+                fileName = "${backup.appName}.apk",
+                appName = backup.appName,
+                packageName = backup.packageName,
+                isDone = true,
+                error = e.localizedMessage ?: "Restore failed"
+            )
+        }
+    }
+
     fun startBackup(
         includeUserApks: Boolean,
         includeSettings: Boolean,

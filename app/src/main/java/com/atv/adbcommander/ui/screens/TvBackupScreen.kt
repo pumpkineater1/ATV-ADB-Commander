@@ -29,6 +29,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.atv.adbcommander.adb.AdbManager
 import com.atv.adbcommander.model.BackupProgress
+import com.atv.adbcommander.model.SavedAppBackup
+import com.atv.adbcommander.model.TvAppInfo
 import com.atv.adbcommander.model.TvBackupAppItem
 import com.atv.adbcommander.model.TvBackupManifest
 import com.atv.adbcommander.ui.theme.*
@@ -48,14 +50,25 @@ fun TvBackupScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var backups by remember { mutableStateOf<List<TvBackupManifest>>(emptyList()) }
+    var savedAppBackups by remember { mutableStateOf<List<SavedAppBackup>>(emptyList()) }
+    var selectedBackupMode by remember { mutableIntStateOf(0) } // 0 = App Backups, 1 = Full Snapshots
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showPickAppDialog by remember { mutableStateOf(false) }
     var backupToRestore by remember { mutableStateOf<TvBackupManifest?>(null) }
     var backupToDelete by remember { mutableStateOf<TvBackupManifest?>(null) }
     var backupToInspect by remember { mutableStateOf<TvBackupManifest?>(null) }
     val backupProgress by adbManager.backupProgress.collectAsState()
+    val transferProgress by adbManager.transferProgress.collectAsState()
 
     fun refreshBackups() {
         backups = adbManager.getTvBackups()
+        savedAppBackups = adbManager.getSavedAppBackups()
+    }
+
+    LaunchedEffect(transferProgress?.isDone) {
+        if (transferProgress?.isDone == true) {
+            refreshBackups()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -164,6 +177,153 @@ fun TvBackupScreen(
             }
         }
 
+        // Mode Switcher: Individual App Backups vs Full TV Snapshots
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                onClick = { selectedBackupMode = 0 },
+                shape = RoundedCornerShape(14.dp),
+                color = if (selectedBackupMode == 0) TellyTealPrimary else TellySurfaceContainerHigh,
+                border = BorderStroke(1.dp, if (selectedBackupMode == 0) TellyTealPrimary else TellyOutlineSubtle),
+                modifier = Modifier.weight(1f).height(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "App Backups (${savedAppBackups.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selectedBackupMode == 0) Color(0xFF0A0C0E) else TellyOnSurfaceVariant
+                    )
+                }
+            }
+
+            Surface(
+                onClick = { selectedBackupMode = 1 },
+                shape = RoundedCornerShape(14.dp),
+                color = if (selectedBackupMode == 1) TellyTealPrimary else TellySurfaceContainerHigh,
+                border = BorderStroke(1.dp, if (selectedBackupMode == 1) TellyTealPrimary else TellyOutlineSubtle),
+                modifier = Modifier.weight(1f).height(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Full Snapshots (${backups.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selectedBackupMode == 1) Color(0xFF0A0C0E) else TellyOnSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        if (selectedBackupMode == 0) {
+            // ==========================================
+            // Tab 0: Single-App Backup & Restore (Any Installed TV App)
+            // ==========================================
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = DarkCard,
+                border = BorderStroke(1.dp, BorderSubtle)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "Backup Any TV App",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Save any user or system app APK (including split bundles) to restore later.",
+                            fontSize = 11.sp,
+                            color = TextSecondary,
+                            lineHeight = 15.sp
+                        )
+                    }
+
+                    Button(
+                        onClick = { showPickAppDialog = true },
+                        enabled = isConnected,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = TellyTealPrimary,
+                            contentColor = Color(0xFF0A0C0E)
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Pick App", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (savedAppBackups.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Default.Android,
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "No individual app backups yet",
+                            fontWeight = FontWeight.Bold,
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Tap 'Pick App' above or open any app in Apps tab → Backup APK",
+                            color = TextMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(savedAppBackups, key = { it.packageName }) { appBackup ->
+                        SavedAppBackupCard(
+                            backup = appBackup,
+                            isConnected = isConnected,
+                            onRestore = {
+                                coroutineScope.launch {
+                                    adbManager.restoreSavedAppBackup(appBackup)
+                                }
+                            },
+                            onDelete = {
+                                adbManager.deleteSavedAppBackup(appBackup.packageName)
+                                refreshBackups()
+                                Toast.makeText(context, "Deleted ${appBackup.appName} backup", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                }
+            }
+        } else {
         // Top Action Card: Create Backup
         Surface(
             modifier = Modifier
@@ -220,7 +380,10 @@ fun TvBackupScreen(
                     Button(
                         onClick = { showCreateDialog = true },
                         enabled = isConnected && !backupProgress.isRunning,
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = TellyTealPrimary,
+                            contentColor = Color(0xFF0A0C0E)
+                        ),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
@@ -316,17 +479,40 @@ fun TvBackupScreen(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(backups, key = { it.id }) { item ->
-                    BackupItemCard(
-                        manifest = item,
-                        isConnected = isConnected,
-                        onInspect = { backupToInspect = item },
-                        onRestore = { backupToRestore = item },
-                        onDelete = { backupToDelete = item }
-                    )
+                    items(backups, key = { it.id }) { item ->
+                        BackupItemCard(
+                            manifest = item,
+                            isConnected = isConnected,
+                            onInspect = { backupToInspect = item },
+                            onRestore = { backupToRestore = item },
+                            onDelete = { backupToDelete = item }
+                        )
+                    }
                 }
             }
         }
+    }
+
+    // Pick Any TV App to Backup Dialog
+    if (showPickAppDialog) {
+        PickTvAppToBackupDialog(
+            adbManager = adbManager,
+            onDismiss = { showPickAppDialog = false },
+            onSelectApp = { app ->
+                showPickAppDialog = false
+                coroutineScope.launch {
+                    val res = adbManager.backupSingleApp(
+                        packageName = app.packageName,
+                        appName = app.appName,
+                        versionName = app.versionName
+                    )
+                    refreshBackups()
+                    res.onFailure { err ->
+                        Toast.makeText(context, "Backup failed: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        )
     }
 
     // Backup Inspector Modal Dialog
@@ -1174,6 +1360,287 @@ fun BackupInspectorDialog(
                         Icon(Icons.Default.SettingsBackupRestore, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Restore Full Backup", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedAppBackupCard(
+    backup: SavedAppBackup,
+    isConnected: Boolean,
+    onRestore: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val sizeMb = String.format(Locale.US, "%.1f MB", backup.totalSizeBytes / (1024f * 1024f))
+    val dateStr = remember(backup.timestamp) {
+        SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date(backup.timestamp))
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = DarkCard,
+        border = BorderStroke(1.dp, BorderSubtle)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(TellyTealDark),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Android,
+                        contentDescription = null,
+                        tint = TellyTealGlow,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Spacer(Modifier.width(10.dp))
+
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = backup.appName,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (backup.isSplitBundle) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = TellySurfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = "SPLIT",
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TellyOnSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = backup.packageName,
+                        fontSize = 10.5.sp,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$sizeMb • $dateStr${if (backup.sourceDevice.isNotBlank()) " • ${backup.sourceDevice}" else ""}",
+                        fontSize = 10.sp,
+                        color = TextMuted,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Button(
+                    onClick = onRestore,
+                    enabled = isConnected,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TellySuccess,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Restore", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = "Delete",
+                        tint = TextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickTvAppToBackupDialog(
+    adbManager: AdbManager,
+    onDismiss: () -> Unit,
+    onSelectApp: (TvAppInfo) -> Unit
+) {
+    val installedApps by adbManager.installedApps.collectAsState()
+    var query by remember { mutableStateOf("") }
+    var includeSystem by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (installedApps.isEmpty()) {
+            adbManager.refreshInstalledApps()
+        }
+    }
+
+    val filtered = remember(installedApps, query, includeSystem) {
+        installedApps.filter { app ->
+            (includeSystem || !app.isSystemApp) &&
+                (query.isBlank() ||
+                    app.appName.contains(query, ignoreCase = true) ||
+                    app.packageName.contains(query, ignoreCase = true))
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.82f),
+            shape = RoundedCornerShape(22.dp),
+            color = TellySurfaceContainer,
+            border = BorderStroke(1.dp, TellyOutlineSubtle)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Pick TV App to Backup",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TellyOnSurface
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TellyOnSurfaceVariant)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search app name or package...", fontSize = 12.sp, color = TextMuted) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = TellyTealPrimary,
+                        unfocusedBorderColor = TellyOutline,
+                        focusedContainerColor = TellyDarkBackground,
+                        unfocusedContainerColor = TellyDarkBackground,
+                        focusedTextColor = TellyOnSurface,
+                        unfocusedTextColor = TellyOnSurface
+                    )
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${filtered.size} apps",
+                        fontSize = 11.sp,
+                        color = TellyOnSurfaceVariant
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { includeSystem = !includeSystem }
+                    ) {
+                        Checkbox(
+                            checked = includeSystem,
+                            onCheckedChange = { includeSystem = it }
+                        )
+                        Text("Include system apps", fontSize = 11.5.sp, color = TellyOnSurface)
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(filtered, key = { it.packageName }) { app ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectApp(app) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = TellySurfaceContainerHigh,
+                            border = BorderStroke(1.dp, TellyOutlineSubtle)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = app.appName,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TellyOnSurface,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = app.packageName,
+                                        fontSize = 10.5.sp,
+                                        color = TellyOnSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.Backup,
+                                    contentDescription = "Backup",
+                                    tint = TellyTealGlow,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

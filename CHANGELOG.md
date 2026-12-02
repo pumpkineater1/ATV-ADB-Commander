@@ -4,6 +4,19 @@ All notable changes to the **ATV ADB Commander** project are documented in this 
 
 ---
 
+## [v1.3.6] - 2026-12-02
+
+### 💾 Single-App APK Backup & 1-Tap Restore (Any Installed TV App)
+- **Backup Any TV App (`AdbManager.kt`)**:
+  - Added `backupSingleApp()` to pull any installed TV app (user or system, single APK or multi-split APK bundle) to `Downloads/ATVCommander_Backups/SavedApps/<package>/` with live transfer progress.
+  - Added `restoreSavedAppBackup()` supporting both standard single APKs (with progress bar, `speed-profile` compilation, and **Open on TV** prompt) and split-APK bundles (`pm install-create` / `install-write` / `install-commit`).
+- **Apps Tab Integration (`MonitorScreen.kt`)**:
+  - Added **Backup APK to Phone (Restore Later)** button directly inside every TV app's details sheet.
+- **Backup & Restore Screen (`TvBackupScreen.kt`)**:
+  - Added **App Backups** tab with a **Pick App** searchable dialog (including system apps toggle) and 1-tap **Restore** / **Delete** cards.
+
+---
+
 ## [v1.3.5] - 2026-11-29
 
 ### 🚀 ART `speed-profile` / `speed` Optimization & Instant Cold Launches

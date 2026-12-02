@@ -31,3 +31,14 @@ data class BackupProgress(
     val progressPercent: Float = 0f,
     val error: String? = null
 )
+
+data class SavedAppBackup(
+    val packageName: String,
+    val appName: String,
+    val versionName: String = "",
+    val sourceDevice: String = "",
+    val timestamp: Long = 0L,
+    val totalSizeBytes: Long = 0L,
+    val isSplitBundle: Boolean = false,
+    val storagePath: String = ""
+)

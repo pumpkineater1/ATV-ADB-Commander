@@ -2065,6 +2065,37 @@ fun AppDetailsBottomSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            // Row 3.5: Backup APK to Phone (for restoring later)
+            FilledTonalButton(
+                onClick = {
+                    onDismiss()
+                    coroutineScope.launch {
+                        val res = adbManager.backupSingleApp(
+                            packageName = app.packageName,
+                            appName = app.appName,
+                            versionName = app.versionName
+                        )
+                        res.onSuccess {
+                            Toast.makeText(context, "Backed up ${app.appName}!", Toast.LENGTH_SHORT).show()
+                        }.onFailure { err ->
+                            Toast.makeText(context, "Backup failed: ${err.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = TellyTealDark,
+                    contentColor = TellyTealGlow
+                ),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Backup APK to Phone (Restore Later)", fontWeight = FontWeight.SemiBold)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             // Open on TV Play Store (Only TV Store, Not Mobile!)
             Button(
                 onClick = {
